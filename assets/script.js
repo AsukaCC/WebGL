@@ -35,18 +35,18 @@ var config = {
     SIM_RESOLUTION: 64,
     DYE_RESOLUTION: 512,
     CAPTURE_RESOLUTION: 512,
-    DENSITY_DISSIPATION: 1,
-    VELOCITY_DISSIPATION: 0.2,
+    DENSITY_DISSIPATION: 0.08,
+    VELOCITY_DISSIPATION: 0.35,
     PRESSURE: 0.8,
     PRESSURE_ITERATIONS: 10,
-    CURL: 30,
-    SPLAT_RADIUS: 0.25,
+    CURL: 45,
+    SPLAT_RADIUS: 0.0417,
     SPLAT_FORCE: 6000,
     SHADING: true,
     COLORFUL: true,
     COLOR_UPDATE_SPEED: 10,
     PAUSED: false,
-    BACK_COLOR: { r: 0, g: 0, b: 0 },
+    BACK_COLOR: { r: 13, g: 19, b: 31 },
     TRANSPARENT: false,
     BLOOM: true,
     BLOOM_ITERATIONS: 5,
@@ -69,12 +69,20 @@ function pointerPrototype () {
     this.deltaY = 0;
     this.down = false;
     this.moved = false;
-    this.color = [30, 0, 300];
+    this.color = generateColor(); // 初始化为正确的格式化颜色对象，防止 NaN 渲染异常
+    this.strokeEnergy = 1.0;
+    this.pressTime = 0.0;
+    this.lastMoveTime = 0;
 }
 
 var pointers = [];
 var splatStack = [];
 pointers.push(new pointerPrototype());
+
+// 静默自动交互计时器与配置
+var lastInteractionTime = 0.0;
+var autoSplatTimer = 0.0;
+var autoSplatInterval = 0.4;
 
 var ref = getWebGLContext(canvas);
 var gl = ref.gl;
@@ -356,10 +364,7 @@ var bloomFinalShader = compileShader(gl.FRAGMENT_SHADER, "\n    precision medium
 
 var sunraysMaskShader = compileShader(gl.FRAGMENT_SHADER, "\n    precision highp float;\n    precision highp sampler2D;\n\n    varying vec2 vUv;\n    uniform sampler2D uTexture;\n\n    void main () {\n        vec4 c = texture2D(uTexture, vUv);\n        float br = max(c.r, max(c.g, c.b));\n        c.a = 1.0 - min(max(br * 20.0, 0.0), 0.8);\n        gl_FragColor = c;\n    }\n");
 
-var sunraysShader = compileShader(gl.FRAGMENT_SHADER, "\n    precision highp float;\n    precision highp sampler2D;\n\n    varying vec2 vUv;\n    uniform sampler2D uTexture;\n    uniform float weight;\n\n    #define ITERATIONS 16\n\n    void main () {\n        float Density = 0.3;\n        float Decay = 0.95;\n        float Exposure = 0.7;\n\n        vec2 coord = vUv;\n        vec2 dir = vUv - 0.5;\n\n        dir *= 1.0 / float(ITERATIONS) * Density;\n        float illuminationDecay = 1.0;\n\n        float color = texture2D(uTexture, vUv).a;\n\n        for (int i = 0; i < ITERATIONS; i++)\n        {\n            coord -= dir;\n            float col = texture2D(uTexture, coord).a;\n            color += col * illuminationDecay * weight;\n            illuminationDecay *= Decay;\n        }\n\n        gl_FragColor = vec4(color * Exposure, 0.0, 0.0, 1.0);\n    }\n");
-
-var splatShader = compileShader(gl.FRAGMENT_SHADER, "\n    precision highp float;\n    precision highp sampler2D;\n\n    varying vec2 vUv;\n    uniform sampler2D uTarget;\n    uniform float aspectRatio;\n    uniform vec3 color;\n    uniform vec2 point;\n    uniform float radius;\n\n    void main () {\n        vec2 p = vUv - point.xy;\n        p.x *= aspectRatio;\n        vec3 splat = exp(-dot(p, p) / radius) * color;\n        vec3 base = texture2D(uTarget, vUv).xyz;\n        gl_FragColor = vec4(base + splat, 1.0);\n    }\n");
-
+var sunraysShader = compileShader(gl.FRAGMENT_SHADER, "\n    precision highp float;\n    precision highp sampler2D;\n\n    varying vec2 vUv;\n    uniform sampler2D uTexture;\n    uniform float weight;\n\n    #define ITERATIONS 16\n\n    void main () {\n        float Density = 0.3;\n        float Decay = 0.95;\n        float Exposure = 0.7;\n\n        vec2 coord = vUv;\n        vec2 dir = vUv - 0.5;\n\n        dir *= 1.0 / float(ITERATIONS) * Density;\n        float illuminationDecay = 1.0;\n\n        float color = texture2D(uTexture, vUv).a;\n\n        for (int i = 0; i < ITERATIONS; i++)\n        {\n            coord -= dir;\n            float col = texture2D(uTexture, coord).a;\n            color += col * illuminationDecay * weight;\n            illuminationDecay *= Decay;\n        }\n\n        gl_FragColor = vec4(color * Exposure, 0.0, 0.0, 1.0);\n    }\n");var splatShader = compileShader(gl.FRAGMENT_SHADER, "\n    precision highp float;\n    precision highp sampler2D;\n\n    varying vec2 vUv;\n    uniform sampler2D uTarget;\n    uniform float aspectRatio;\n    uniform vec3 color;\n    uniform vec2 point;\n    uniform float radius;\n    uniform float uMax;\n\n    void main () {\n        vec2 p = vUv - point.xy;\n        p.x *= aspectRatio;\n        float dist = dot(p, p);\n        \n        // 计算极坐标角度\n        float angle = atan(p.y, p.x);\n        \n        // 螺旋墨丝与烟雾边缘波形公式，模拟笔锋纤维散开与流体卷曲\n        float wave1 = sin(angle * 5.0 + dist * 150.0) * 0.28;\n        float wave2 = cos(angle * 9.0 - dist * 90.0) * 0.12;\n        float totalWave = 1.0 + wave1 + wave2;\n        \n        // 越靠近边缘，螺旋墨丝越明显；中心保持饱满\n        float centerFactor = smoothstep(0.0, radius * 0.45, dist);\n        float blendWave = mix(1.0, totalWave, centerFactor);\n        \n        vec3 splat = exp(-dist / (radius * blendWave)) * color;\n        vec3 base = texture2D(uTarget, vUv).xyz;\n        \n        if (uMax > 0.0) {\n            // 渐进式混合，使用 vec3(uMax) 进行减法以修复 GLSL 语法错误\n            gl_FragColor = vec4(base + splat * (vec3(uMax) - base), 1.0);\n        } else {\n            gl_FragColor = vec4(base + splat, 1.0);\n        }\n    }\n");
 var advectionShader = compileShader(gl.FRAGMENT_SHADER, "\n    precision highp float;\n    precision highp sampler2D;\n\n    varying vec2 vUv;\n    uniform sampler2D uVelocity;\n    uniform sampler2D uSource;\n    uniform vec2 texelSize;\n    uniform vec2 dyeTexelSize;\n    uniform float dt;\n    uniform float dissipation;\n\n    vec4 bilerp (sampler2D sam, vec2 uv, vec2 tsize) {\n        vec2 st = uv / tsize - 0.5;\n\n        vec2 iuv = floor(st);\n        vec2 fuv = fract(st);\n\n        vec4 a = texture2D(sam, (iuv + vec2(0.5, 0.5)) * tsize);\n        vec4 b = texture2D(sam, (iuv + vec2(1.5, 0.5)) * tsize);\n        vec4 c = texture2D(sam, (iuv + vec2(0.5, 1.5)) * tsize);\n        vec4 d = texture2D(sam, (iuv + vec2(1.5, 1.5)) * tsize);\n\n        return mix(mix(a, b, fuv.x), mix(c, d, fuv.x), fuv.y);\n    }\n\n    void main () {\n    #ifdef MANUAL_FILTERING\n        vec2 coord = vUv - dt * bilerp(uVelocity, vUv, texelSize).xy * texelSize;\n        vec4 result = bilerp(uSource, coord, dyeTexelSize);\n    #else\n        vec2 coord = vUv - dt * texture2D(uVelocity, vUv).xy * texelSize;\n        vec4 result = texture2D(uSource, coord);\n    #endif\n        float decay = 1.0 + dissipation * dt;\n        gl_FragColor = result / decay;\n    }",
     ext.supportLinearFiltering ? null : ['MANUAL_FILTERING']
 );
@@ -607,7 +612,8 @@ function updateKeywords () {
 
 updateKeywords();
 initFramebuffers();
-multipleSplats(parseInt(Math.random() * 20) + 5);
+// 移除了初始化时的随机彩墨绘制，使画布在页面加载时保持空白
+// multipleSplats(parseInt(Math.random() * 20) + 5);
 
 var lastUpdateTime = Date.now();
 var colorUpdateTimer = 0.0;
@@ -618,7 +624,7 @@ function update () {
     if (resizeCanvas())
         { initFramebuffers(); }
     updateColors(dt);
-    applyInputs();
+    applyInputs(dt);
     if (!config.PAUSED)
         { step(dt); }
     render(null);
@@ -656,16 +662,147 @@ function updateColors (dt) {
     }
 }
 
-function applyInputs () {
+function applyInputs (dt) {
     if (splatStack.length > 0)
         { multipleSplats(splatStack.pop()); }
 
+    var hasActiveUser = false;
+
     pointers.forEach(function (p) {
-        if (p.moved) {
+        if (p.down) {
+            // ── 按下鼠标：稀释（无论是否拖动）──
+            hasActiveUser = true;
+            p.pressTime += dt;
             p.moved = false;
-            splatPointer(p);
+            splatPress(p, dt);
+        } else {
+            // ── 未按下：移动鼠标绘色 ──
+            if (p.moved) {
+                p.moved = false;
+                splatPointer(p);
+            }
+            p.pressTime = 0.0;
+            p.strokeEnergy = 1.0;
         }
     });
+
+    // 自动交互水波逻辑：如果用户闲置，自动生成写意山水水波涟漪
+    if (!hasActiveUser) {
+        lastInteractionTime += dt;
+        if (lastInteractionTime > 1.0) { // 闲置 1 秒以上开始
+            autoSplatTimer += dt;
+            if (autoSplatTimer >= autoSplatInterval) {
+                autoSplatTimer = 0.0;
+                autoSplatInterval = 0.25 + Math.random() * 0.45; // 随机下一次的间隔时间
+                triggerAutoWaterSplat();
+            }
+        }
+    } else {
+        lastInteractionTime = 0.0;
+        autoSplatTimer = 0.0;
+    }
+}
+
+function splatWaterOnly (pointer) {
+    var dx = pointer.deltaX * config.SPLAT_FORCE;
+    var dy = pointer.deltaY * config.SPLAT_FORCE;
+    
+    // 1. 清水对速度场的影响（产生推开颜色流体的手法）
+    gl.viewport(0, 0, velocity.width, velocity.height);
+    splatProgram.bind();
+    gl.uniform1i(splatProgram.uniforms.uTarget, velocity.read.attach(0));
+    gl.uniform1f(splatProgram.uniforms.aspectRatio, canvas.width / canvas.height);
+    gl.uniform2f(splatProgram.uniforms.point, pointer.texcoordX, pointer.texcoordY);
+    gl.uniform3f(splatProgram.uniforms.color, dx, dy, 0.0);
+    gl.uniform1f(splatProgram.uniforms.uMax, 0.0);
+    // 清水稀释的物理半径设为 normal 的 1.6 倍
+    var waterRadius = config.SPLAT_RADIUS * 1.6;
+    gl.uniform1f(splatProgram.uniforms.radius, correctRadius(waterRadius / 100.0));
+    blit(velocity.write.fbo);
+    velocity.swap();
+
+    // 2. 清水注入负的色彩值进行局部稀释冲洗（扣除色彩，恢复为宣纸底色）
+    var diluteIntensity = -0.15;
+    gl.viewport(0, 0, dye.width, dye.height);
+    gl.uniform1i(splatProgram.uniforms.uTarget, dye.read.attach(0));
+    gl.uniform3f(splatProgram.uniforms.color, diluteIntensity, diluteIntensity, diluteIntensity);
+    gl.uniform1f(splatProgram.uniforms.uMax, 0.0); // 稀释是扣减，不需要色彩混合上限
+    blit(dye.write.fbo);
+    dye.swap();
+}
+
+function triggerAutoWaterSplat () {
+    var color = generateColor();
+    // 让自动涟漪的颜色稍微淡一些，体现空灵感
+    color.r *= 0.65;
+    color.g *= 0.65;
+    color.b *= 0.65;
+    
+    var x = Math.random();
+    var y = Math.random();
+    // 轻微随意的推动力，形成温和推移的水流涟漪
+    var dx = 300 * (Math.random() - 0.5);
+    var dy = 300 * (Math.random() - 0.5);
+    
+    // 半径缩小，使其成为落水雨点般的涟漪
+    var autoRadius = config.SPLAT_RADIUS * (0.35 + Math.random() * 0.4);
+    
+    gl.viewport(0, 0, velocity.width, velocity.height);
+    splatProgram.bind();
+    gl.uniform1i(splatProgram.uniforms.uTarget, velocity.read.attach(0));
+    gl.uniform1f(splatProgram.uniforms.aspectRatio, canvas.width / canvas.height);
+    gl.uniform2f(splatProgram.uniforms.point, x, y);
+    gl.uniform3f(splatProgram.uniforms.color, dx, dy, 0.0);
+    gl.uniform1f(splatProgram.uniforms.radius, correctRadius(autoRadius / 100.0));
+    gl.uniform1f(splatProgram.uniforms.uMax, 0.0);
+    blit(velocity.write.fbo);
+    velocity.swap();
+
+    gl.viewport(0, 0, dye.width, dye.height);
+    gl.uniform1i(splatProgram.uniforms.uTarget, dye.read.attach(0));
+    gl.uniform3f(splatProgram.uniforms.color, color.r, color.g, color.b);
+    gl.uniform1f(splatProgram.uniforms.uMax, 0.75);
+    blit(dye.write.fbo);
+    dye.swap();
+}
+
+function splatPress (pointer, dt) {
+    // 半径随长按时间增长，最大放大 2.5 倍
+    var radiusMultiplier = Math.min(2.5, 1.0 + pointer.pressTime * 0.90);
+    var pressRadius = config.SPLAT_RADIUS * radiusMultiplier;
+    
+    // 稀释强度：直接使用负数进行颜色淡化（清水冲刷）
+    // 基础稀释因子随着长按时间略微增大，增强稀释的动态扩散效果
+    var diluteFactor = -0.08 * (1.0 + pointer.pressTime * 0.8);
+    var c = {
+        r: diluteFactor,
+        g: diluteFactor,
+        b: diluteFactor
+    };
+    
+    // 稀释时产生微弱的平移随机力，使流体局部有一点向外的扰动，使得稀释效果洇散得更自然
+    var angle = Math.random() * Math.PI * 2;
+    var force = 180 * (0.4 + Math.random() * 0.6);
+    var dx = Math.cos(angle) * force;
+    var dy = Math.sin(angle) * force;
+    
+    gl.viewport(0, 0, velocity.width, velocity.height);
+    splatProgram.bind();
+    gl.uniform1i(splatProgram.uniforms.uTarget, velocity.read.attach(0));
+    gl.uniform1f(splatProgram.uniforms.aspectRatio, canvas.width / canvas.height);
+    gl.uniform2f(splatProgram.uniforms.point, pointer.texcoordX, pointer.texcoordY);
+    gl.uniform3f(splatProgram.uniforms.color, dx, dy, 0.0);
+    gl.uniform1f(splatProgram.uniforms.radius, correctRadius(pressRadius / 100.0));
+    gl.uniform1f(splatProgram.uniforms.uMax, 0.0);
+    blit(velocity.write.fbo);
+    velocity.swap();
+
+    gl.viewport(0, 0, dye.width, dye.height);
+    gl.uniform1i(splatProgram.uniforms.uTarget, dye.read.attach(0));
+    gl.uniform3f(splatProgram.uniforms.color, c.r, c.g, c.b);
+    gl.uniform1f(splatProgram.uniforms.uMax, 0.0);
+    blit(dye.write.fbo);
+    dye.swap();
 }
 
 function step (dt) {
@@ -869,9 +1006,85 @@ function blur (target, temp, iterations) {
 }
 
 function splatPointer (pointer) {
+    var speed = Math.sqrt(pointer.deltaX * pointer.deltaX + pointer.deltaY * pointer.deltaY);
+    var speedNorm = Math.min(1.0, speed / 0.012);
+    var speedFactor = Math.pow(speedNorm, 1.5);
+    // 将最大浓度乘数限制在 3.5（原为 6.0），防止多点重叠后色彩过快饱和
+    var colorIntensity = 0.15 + speedFactor * 3.35;
+    // 笔迹半径随速度曲线平缓变动，整体调整为 60% 比例系数以增加一倍的颜色量与线条粗细
+    var strokeRadius = config.SPLAT_RADIUS * 0.6 * (0.8 + speedFactor * 0.4);
     var dx = pointer.deltaX * config.SPLAT_FORCE;
     var dy = pointer.deltaY * config.SPLAT_FORCE;
-    splat(pointer.texcoordX, pointer.texcoordY, dx, dy, pointer.color);
+    var perturbAngle = Math.random() * Math.PI * 2;
+    var perturbForce = 60.0 * Math.max(0.1, pointer.strokeEnergy);
+    dx += Math.cos(perturbAngle) * perturbForce;
+    dy += Math.sin(perturbAngle) * perturbForce;
+    
+    // 根据速度强度进行深浅绘色
+    var c = {
+        r: pointer.color.r * colorIntensity,
+        g: pointer.color.g * colorIntensity,
+        b: pointer.color.b * colorIntensity
+    };
+
+    // ── 添加最大分量阈值，防止过度饱和导致反色滤镜下变成纯黑色 ──
+    var maxVal = Math.max(c.r, c.g, c.b);
+    var colorThreshold = 0.7; // 阈值设为 0.7，超过此值时等比例缩小，保留色彩原本的色相
+    if (maxVal > colorThreshold) {
+        var scaleFactor = colorThreshold / maxVal;
+        c.r *= scaleFactor;
+        c.g *= scaleFactor;
+        c.b *= scaleFactor;
+    }
+
+    // ── 计算两次事件间的位移并进行线性插值 ──
+    var prevX = pointer.prevTexcoordX;
+    var prevY = pointer.prevTexcoordY;
+    var curX = pointer.texcoordX;
+    var curY = pointer.texcoordY;
+
+    var dist = Math.sqrt((curX - prevX) * (curX - prevX) + (curY - prevY) * (curY - prevY));
+    // 设定步长为笔迹半径的 0.5 倍，确保流畅无断点
+    var stepSize = strokeRadius * 0.5;
+    var steps = Math.max(1, Math.ceil(dist / stepSize));
+
+    // 1. 写入速度场 (Velocity)
+    gl.viewport(0, 0, velocity.width, velocity.height);
+    splatProgram.bind();
+    gl.uniform1f(splatProgram.uniforms.aspectRatio, canvas.width / canvas.height);
+    gl.uniform3f(splatProgram.uniforms.color, dx / steps, dy / steps, 0.0); // 速度力分摊到每一步
+    gl.uniform1f(splatProgram.uniforms.radius, correctRadius(strokeRadius / 100.0));
+    gl.uniform1f(splatProgram.uniforms.uMax, 0.0); // 速度场不需要色彩限制
+
+    for (var i = 0; i < steps; i++) {
+        var t = steps === 1 ? 1.0 : i / (steps - 1);
+        var x = prevX + (curX - prevX) * t;
+        var y = prevY + (curY - prevY) * t;
+
+        gl.uniform1i(splatProgram.uniforms.uTarget, velocity.read.attach(0));
+        gl.uniform2f(splatProgram.uniforms.point, x, y);
+        blit(velocity.write.fbo);
+        velocity.swap();
+    }
+
+    // 2. 写入色彩场 (Dye)
+    gl.viewport(0, 0, dye.width, dye.height);
+    splatProgram.bind();
+    gl.uniform1f(splatProgram.uniforms.aspectRatio, canvas.width / canvas.height);
+    gl.uniform3f(splatProgram.uniforms.color, c.r, c.g, c.b);
+    gl.uniform1f(splatProgram.uniforms.radius, correctRadius(strokeRadius / 100.0));
+    gl.uniform1f(splatProgram.uniforms.uMax, 0.75); // 限制最大色彩上限为 0.75，防止饱和变黑，让色彩能碰撞融合而不溢出
+
+    for (var i = 0; i < steps; i++) {
+        var t = steps === 1 ? 1.0 : i / (steps - 1);
+        var x = prevX + (curX - prevX) * t;
+        var y = prevY + (curY - prevY) * t;
+
+        gl.uniform1i(splatProgram.uniforms.uTarget, dye.read.attach(0));
+        gl.uniform2f(splatProgram.uniforms.point, x, y);
+        blit(dye.write.fbo);
+        dye.swap();
+    }
 }
 
 function multipleSplats (amount) {
@@ -896,12 +1109,14 @@ function splat (x, y, dx, dy, color) {
     gl.uniform2f(splatProgram.uniforms.point, x, y);
     gl.uniform3f(splatProgram.uniforms.color, dx, dy, 0.0);
     gl.uniform1f(splatProgram.uniforms.radius, correctRadius(config.SPLAT_RADIUS / 100.0));
+    gl.uniform1f(splatProgram.uniforms.uMax, 0.0);
     blit(velocity.write.fbo);
     velocity.swap();
 
     gl.viewport(0, 0, dye.width, dye.height);
     gl.uniform1i(splatProgram.uniforms.uTarget, dye.read.attach(0));
     gl.uniform3f(splatProgram.uniforms.color, color.r, color.g, color.b);
+    gl.uniform1f(splatProgram.uniforms.uMax, 0.75);
     blit(dye.write.fbo);
     dye.swap();
 }
@@ -924,7 +1139,6 @@ canvas.addEventListener('mousedown', function (e) {
 
 canvas.addEventListener('mousemove', function (e) {
     var pointer = pointers[0];
-    if (!pointer.down) { return; }
     var posX = scaleByPixelRatio(e.offsetX);
     var posY = scaleByPixelRatio(e.offsetY);
     updatePointerMoveData(pointer, posX, posY);
@@ -988,6 +1202,13 @@ function updatePointerDownData (pointer, id, posX, posY) {
     pointer.deltaX = 0;
     pointer.deltaY = 0;
     pointer.color = generateColor();
+    pointer.strokeEnergy = 1.0;
+    pointer.pressTime = 0.0;
+    pointer.lastMoveTime = 0; // 设为 0，使按下时立即满足 100ms 防抖，立刻稀释
+    
+    // 重置自动交互状态
+    lastInteractionTime = 0.0;
+    autoSplatTimer = 0.0;
 }
 
 function updatePointerMoveData (pointer, posX, posY) {
@@ -998,6 +1219,15 @@ function updatePointerMoveData (pointer, posX, posY) {
     pointer.deltaX = correctDeltaX(pointer.texcoordX - pointer.prevTexcoordX);
     pointer.deltaY = correctDeltaY(pointer.texcoordY - pointer.prevTexcoordY);
     pointer.moved = Math.abs(pointer.deltaX) > 0 || Math.abs(pointer.deltaY) > 0;
+    if (pointer.moved) {
+        // 去除能量扣减，保持笔锋饱满，纯粹由运笔速度控制浓淡
+        pointer.strokeEnergy = 1.0;
+        pointer.lastMoveTime = Date.now();
+        
+        // 重置自动交互状态
+        lastInteractionTime = 0.0;
+        autoSplatTimer = 0.0;
+    }
 }
 
 function updatePointerUpData (pointer) {
@@ -1017,11 +1247,49 @@ function correctDeltaY (delta) {
 }
 
 function generateColor () {
-    var c = HSVtoRGB(Math.random(), 1.0, 1.0);
-    c.r *= 0.15;
-    c.g *= 0.15;
-    c.b *= 0.15;
-    return c;
+    // 精心调配的中国古代山水画传统矿物/植物颜料色彩（反色形式，以在 filter: invert(1) 后显示为正色）
+    var palette = [
+        // 1. 浓墨 (正色: 极深墨黑 #121212) -> 反色为 rgb(237, 237, 237)
+        { r: 0.93, g: 0.93, b: 0.93 },
+        { r: 0.93, g: 0.93, b: 0.93 }, // 墨色作为山水画之骨，增加权重
+        { r: 0.93, g: 0.93, b: 0.93 },
+        
+        // 2. 淡墨 (正色: 温润水墨灰 #686a6c) -> 反色为 rgb(151, 149, 147)
+        { r: 0.59, g: 0.58, b: 0.58 },
+        { r: 0.59, g: 0.58, b: 0.58 },
+        
+        // 3. 花青 (正色: 幽深石青/花青蓝 #2b4c6f) -> 反色为 rgb(212, 179, 144)
+        { r: 0.83, g: 0.70, b: 0.56 },
+        { r: 0.83, g: 0.70, b: 0.56 },
+        
+        // 4. 石绿 (正色: 清雅矿物石绿 #4a7e5a) -> 反色为 rgb(181, 129, 165)
+        { r: 0.71, g: 0.51, b: 0.65 },
+        { r: 0.71, g: 0.51, b: 0.65 },
+        
+        // 5. 赭石 (正色: 古拙山石土红/赭石色 #a35638) -> 反色为 rgb(92, 169, 199)
+        { r: 0.36, g: 0.66, b: 0.78 },
+        
+        // 6. 朱砂 (正色: 鲜明而沉稳的朱砂红 #be3a34) -> 反色为 rgb(65, 197, 203)
+        // 降低朱砂的随机概率，使其作为山水画中的点睛之笔（如秋叶、红日或印章）
+        { r: 0.25, g: 0.77, b: 0.80 },
+        
+        // 7. 雾白 (正色: 朦胧的冷雾白 #eef2f7) -> 反色为 rgb(17, 13, 8)
+        // 在 WebGL 中以极低浓度渲染，反色后成为空气中若隐若现的白雾
+        { r: 0.07, g: 0.05, b: 0.03 }
+    ];
+    var baseColor = palette[Math.floor(Math.random() * palette.length)];
+    
+    // 稍微加一点随机微调，使墨迹与矿物色过渡时产生极自然的深浅洇染层次，但绝不偏离国画色系
+    var r = baseColor.r * (0.96 + Math.random() * 0.08);
+    var g = baseColor.g * (0.96 + Math.random() * 0.08);
+    var b = baseColor.b * (0.96 + Math.random() * 0.08);
+    
+    var scale = 0.15;
+    return {
+        r: Math.min(r * scale, 1.0),
+        g: Math.min(g * scale, 1.0),
+        b: Math.min(b * scale, 1.0)
+    };
 }
 
 function HSVtoRGB (h, s, v) {
