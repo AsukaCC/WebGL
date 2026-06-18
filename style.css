@@ -1,0 +1,201 @@
+* {
+    user-select: none;
+    box-sizing: border-box;
+}
+
+html,
+body {
+    overflow: hidden;
+    background-color: #000;
+}
+
+body {
+    margin: 0;
+    position: fixed;
+    width: 100%;
+    height: 100%;
+}
+
+canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+}
+
+.wrap {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: 0;
+    color: #fff;
+    pointer-events: none;
+    text-align: center;
+    mix-blend-mode: difference;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    z-index: 10;
+}
+
+.main {
+    position: absolute;
+    top: 30%;
+    left: 0;
+    right: 0;
+    animation: float-drift 8s ease-in-out infinite;
+}
+
+h1 {
+    font-family: 'Comfortaa', cursive;
+    font-weight: 700;
+    font-size: 8.5em;
+    margin: 0;
+    letter-spacing: -2px;
+    text-align: center;
+
+    /* 炫丽的液态流光渐变 */
+    background: linear-gradient(-45deg,
+            rgba(255, 255, 255, 0.8) 0%,
+            rgba(255, 255, 255, 1) 30%,
+            rgba(150, 220, 255, 0.9) 50%,
+            rgba(255, 255, 255, 1) 70%,
+            rgba(255, 255, 255, 0.8) 100%);
+    background-size: 200% auto;
+    color: transparent;
+    -webkit-background-clip: text;
+    background-clip: text;
+
+    /* 柔和的流光发光投影 */
+    filter: drop-shadow(0 0 15px rgba(100, 200, 255, 0.3));
+    animation: liquid-shimmer 6s ease-in-out infinite alternate;
+}
+
+h2 {
+    color: rgba(255, 255, 255, 0.6);
+    text-align: center;
+    font-family: 'Outfit', sans-serif;
+    font-weight: 300;
+    font-size: 1.5em;
+    letter-spacing: 8px;
+    margin-top: 15px;
+    margin-bottom: 0px;
+    text-transform: lowercase;
+}
+
+
+
+/* 动效 */
+@keyframes liquid-shimmer {
+    0% {
+        background-position: 0% center;
+    }
+
+    100% {
+        background-position: 200% center;
+    }
+}
+
+@keyframes float-drift {
+    0% {
+        transform: translateY(0px);
+    }
+
+    50% {
+        transform: translateY(-12px);
+    }
+
+    100% {
+        transform: translateY(0px);
+    }
+}
+
+/* 移动端适配 */
+@media screen and (max-width: 767px) {
+    .main {
+        top: 25%;
+    }
+
+    h1 {
+        font-size: 4.2rem;
+        letter-spacing: -1px;
+    }
+
+    h2 {
+        font-size: 1.1rem;
+        letter-spacing: 3px;
+        margin-top: 10px;
+    }
+}
+
+/* 页脚 GitHub 按钮样式 */
+.footer {
+    position: absolute;
+    bottom: 50px;
+    left: 0;
+    right: 0;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    pointer-events: none; /* 让容器不遮挡流体交互 */
+}
+
+.github-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 14px;
+    border-radius: 50px;
+    color: #ffffff;
+    text-decoration: none;
+    font-family: 'Outfit', sans-serif;
+    font-size: 0.75rem;
+    font-weight: 400;
+    letter-spacing: 1px;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    background: rgba(255, 255, 255, 0.05);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    box-shadow: 0 4px 30px rgba(0, 0, 0, 0.2);
+    transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    pointer-events: auto; /* 允许按钮响应交互 */
+    cursor: pointer;
+}
+
+.github-icon {
+    width: 14px;
+    height: 14px;
+    transition: transform 0.4s ease;
+}
+
+/* 悬浮与激活效果 */
+.github-btn:hover {
+    background: rgba(255, 255, 255, 0.15);
+    border-color: rgba(255, 255, 255, 0.6);
+    box-shadow: 0 10px 30px rgba(255, 255, 255, 0.1);
+    transform: translateY(-4px) scale(1.05);
+}
+
+.github-btn:hover .github-icon {
+    transform: rotate(360deg) scale(1.1);
+}
+
+.github-btn:active {
+    transform: translateY(-1px) scale(0.98);
+}
+
+/* 移动端适配页脚 */
+@media screen and (max-width: 767px) {
+    .footer {
+        bottom: 30px;
+    }
+    .github-btn {
+        padding: 5px 12px;
+        font-size: 0.7rem;
+        letter-spacing: 0.8px;
+    }
+    .github-icon {
+        width: 12px;
+        height: 12px;
+    }
+}
